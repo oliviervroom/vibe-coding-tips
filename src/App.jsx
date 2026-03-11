@@ -9,7 +9,10 @@ import {
   Network,
   FileCode2,
   Zap,
-  Workflow
+  Workflow,
+  Trash2,
+  LogIn,
+  LogOut
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import './index.css';
@@ -27,7 +30,13 @@ function App() {
   const [tips, setTips] = useState([]);
   const [activeFilter, setActiveFilter] = useState('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  // Auth State
+  const [session, setSession] = useState(null);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
 
   // Form State
   const [newTitle, setNewTitle] = useState('');
@@ -42,6 +51,20 @@ function App() {
 
   useEffect(() => {
     fetchTips();
+
+    // Check initial session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+    });
+
+    // Listen for auth changes
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -61,6 +84,43 @@ function App() {
     } catch (error) {
       console.error('Error fetching tips:', error);
       setLoading(false);
+    }
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) throw error;
+      setIsAuthModalOpen(false);
+      setEmail('');
+      setPassword('');
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+  };
+
+  const handleDelete = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this practice?")) return;
+    try {
+      const { error } = await supabase
+        .from('tips')
+        .delete()
+        .eq('id', id);
+
+      if (error) throw error;
+
+      setTips(currentTips => currentTips.filter(t => t.id !== id));
+    } catch (error) {
+      console.error("Error deleting tip:", error);
+      alert("Error deleting tip. Make sure RLS is configured to allow authenticated deletes.");
     }
   };
 
@@ -142,6 +202,22 @@ function App() {
       <div className="orb orb-1"></div>
       <div className="orb orb-2"></div>
 
+      {/* Top utility bar */}
+      <div style={{ position: 'absolute', top: '1rem', right: '2rem', zIndex: 100 }}>
+        {session ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Admin View</span>
+            <button className="auth-btn" onClick={handleLogout}>
+              <LogOut size={16} /> Logout
+            </button>
+          </div>
+        ) : (
+          <button className="auth-btn" onClick={() => setIsAuthModalOpen(true)}>
+            <LogIn size={16} /> Admin Login
+          </button>
+        )}
+      </div>
+
       <div className="dashboard-container">
         <div className="header-section">
           <div className="header-text">
@@ -187,7 +263,7 @@ function App() {
                 const hasVoted = !!votedTips[tip.id];
 
                 return (
-                  <div className="tip-card" key={tip.id}>
+                  <div className="tip-card" key={tip.id} style={{ position: 'relative' }}>
                     <div className="upvote-section">
                       <button
                         className={`upvote-btn ${hasVoted ? 'voted' : ''}`}
@@ -200,13 +276,26 @@ function App() {
 
                     <div className="tip-content">
                       <div className="tip-header">
-                        <h2>{tip.title}</h2>
-                        <span className={`badge ${tip.category}`}>
-                          <span style={{ marginRight: '4px', display: 'inline-flex' }}>{catInfo?.icon}</span>
-                          {catInfo?.label}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          <h2>{tip.title}</h2>
+                          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+                            <span className={`badge ${tip.category}`}>
+                              <span style={{ marginRight: '4px', display: 'inline-flex' }}>{catInfo?.icon}</span>
+                              {catInfo?.label}
+                            </span>
+                          </div>
+                        </div>
+                        {session && (
+                          <button
+                            className="delete-btn"
+                            onClick={() => handleDelete(tip.id)}
+                            title="Delete practice"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        )}
                       </div>
-                      <p className="tip-description">{tip.description}</p>
+                      <p className="tip-description" style={{ marginTop: '0.5rem' }}>{tip.description}</p>
                     </div>
                   </div>
                 )
@@ -222,6 +311,49 @@ function App() {
           )}
         </div>
       </div>
+
+      {/* Auth Modal */}
+      {isAuthModalOpen && (
+        <div className="modal-overlay">
+          <div className="modal-content glass-panel">
+            <button className="modal-close" onClick={() => setIsAuthModalOpen(false)}>
+              <X size={24} />
+            </button>
+
+            <h2 style={{ marginBottom: '1.5rem' }}>Admin Login</h2>
+
+            <form onSubmit={handleLogin}>
+              <div className="form-group">
+                <label>Email</label>
+                <input
+                  type="email"
+                  className="form-input"
+                  placeholder="admin@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Password</label>
+                <input
+                  type="password"
+                  className="form-input"
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end' }}>
+                <button type="submit" className="btn-primary">Login</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Submission Modal */}
       {isModalOpen && (
